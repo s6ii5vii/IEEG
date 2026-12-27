@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QDialog, QDialogButtonBox,
     QCheckBox, QComboBox, QLineEdit, QFormLayout, QSpinBox, QToolBar, QToolButton, QVBoxLayout,
     QWidget, QDockWidget, QListWidget, QListWidgetItem, QTableWidget, QTableWidgetItem,
-    QHeaderView, QTextBrowser, QTabWidget, QTabBar, QSizePolicy
+    QHeaderView, QTextBrowser, QTabWidget, QTabBar, QScrollArea, QSizePolicy
 )
 
 from PySide6.QtCore import Qt, QTimer, QUrl
@@ -196,8 +196,11 @@ class MainWindow(QMainWindow):
             }
         """)
 
-        top = QHBoxLayout(self.top_controls)
-        top.setContentsMargins(8, 4, 8, 4)
+        # Filter controls on the first row, montage and active filters below.
+        controls_layout = QVBoxLayout(self.top_controls)
+        controls_layout.setContentsMargins(8, 4, 8, 4)
+        controls_layout.setSpacing(2)
+        top = QHBoxLayout()
         top.setSpacing(8)
 
         # ---- Montage label ----
@@ -285,8 +288,6 @@ class MainWindow(QMainWindow):
         self.event_class_controls_widget.hide()
         top.addWidget(self.event_class_controls_widget)
 
-        top.addSpacing(16)
-
         # ---- Filter controls container ----
         self.filter_controls_widget = QWidget()
         filter_row = QHBoxLayout(self.filter_controls_widget)
@@ -339,17 +340,18 @@ class MainWindow(QMainWindow):
         self.btn_reset_filters.setText("Back to default")
         self.btn_reset_filters.clicked.connect(self.on_reset_filters)
         filter_row.addWidget(self.btn_reset_filters)
+        filter_row.addStretch(1)
 
         self.filter_summary = QLabel("")
         self.filter_summary.setStyleSheet("color: #bbbbbb; padding-left: 8px;")
-        self.filter_summary.setMinimumWidth(260)
         self.filter_summary.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        filter_row.addWidget(self.filter_summary, 1)
+        top.addWidget(self.filter_summary)
 
         self.filter_controls_widget.hide()
-        top.addWidget(self.filter_controls_widget)
-
         top.addStretch(1)
+
+        controls_layout.addWidget(self.filter_controls_widget)
+        controls_layout.addLayout(top)
 
         layout.addWidget(self.top_controls, 0)
 
@@ -457,7 +459,12 @@ class MainWindow(QMainWindow):
         self.comp_panel.set_ei_filter_callback(self._ei_notch_modes_by_group)
         self.comp_panel.set_ei_data_callback(self._get_ei_data_for_computation)
         self.comp_panel.set_ei_data_snapshot_callback(self._make_ei_data_snapshot_callback)
-        self.comp_dock.setWidget(self.comp_panel)
+        # Scroll instead of squashing the controls when the dock is made small.
+        self.comp_scroll = QScrollArea()
+        self.comp_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.comp_scroll.setWidgetResizable(True)
+        self.comp_scroll.setWidget(self.comp_panel)
+        self.comp_dock.setWidget(self.comp_scroll)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.comp_dock)
         self.comp_dock.hide()
         self._comp_dock_default_size_applied = False
@@ -4391,14 +4398,14 @@ class MainWindow(QMainWindow):
         self.filter_notch.setCurrentText(settings.notch_mode)
 
     def _fmt_filter_short(self, settings: FilterSettings) -> str:
-        hp = "Off" if settings.highpass_hz is None else f"HP {settings.highpass_hz:g}"
-        lp = "Off" if settings.lowpass_hz is None else f"LP {settings.lowpass_hz:g}"
+        hp = "HP off" if settings.highpass_hz is None else f"HP {settings.highpass_hz:g}"
+        lp = "LP off" if settings.lowpass_hz is None else f"LP {settings.lowpass_hz:g}"
         if settings.notch_mode == NOTCH_50_HARM:
-            notch = "N50"
+            notch = "Notch 50 Hz"
         elif settings.notch_mode == NOTCH_60_HARM:
-            notch = "N60"
+            notch = "Notch 60 Hz"
         else:
-            notch = "NOff"
+            notch = "Notch off"
         return f"{hp} | {lp} | {notch}"
 
     def _update_filter_summary_label(self) -> None:
