@@ -42,6 +42,14 @@ EI_SCALE_X0 = 58.0
 EI_SCALE_WIDTH = 52.0
 
 
+class TimeAxis(pg.AxisItem):
+    """Time axis without labels before the start of the recording."""
+
+    def tickStrings(self, values, scale, spacing):
+        labels = super().tickStrings(values, scale, spacing)
+        return [label if value >= 0 else "" for value, label in zip(values, labels)]
+
+
 class AnnotationRect(QtWidgets.QGraphicsRectItem):
     def __init__(self, viewer: "MultiChannelViewer", anno_id: str, *args):
         super().__init__(*args)
@@ -163,6 +171,8 @@ class MultiChannelViewer(pg.GraphicsLayoutWidget):
         self._ei_rank_badges: list[pg.TextItem] = []
         self._ei_label_header_items: list[Any] = []
         self._minmax_items: list[pg.TextItem] = []
+        self._visible_time_span: tuple[float, float] | None = None
+        self._amp_label_x: float = 0.0
 
         self._selected_abs_set: set[int] = set()
         self._selection_anchor_abs: Optional[int] = None
@@ -189,7 +199,7 @@ class MultiChannelViewer(pg.GraphicsLayoutWidget):
 
         # ---- Layout: label plot (left) + signal plot (right) ----
         self.label_plot = pg.PlotItem()
-        self.signal_plot = pg.PlotItem()
+        self.signal_plot = pg.PlotItem(axisItems={"bottom": TimeAxis(orientation="bottom")})
         self.addItem(self.label_plot, 0, 0)
         self.addItem(self.signal_plot, 0, 1)
 
@@ -211,6 +221,7 @@ class MultiChannelViewer(pg.GraphicsLayoutWidget):
         # ViewBoxes 
         self._label_vb = cast(pg.ViewBox, self.label_plot.getViewBox())
         self._sig_vb = cast(pg.ViewBox, self.signal_plot.getViewBox())
+        self._sig_vb.sigResized.connect(self._fit_amplitude_margin)
 
         # control scrolling/zoom ourselves
         self._label_vb.setMouseEnabled(x=False, y=False)
@@ -801,14 +812,42 @@ class MultiChannelViewer(pg.GraphicsLayoutWidget):
         if self._ei_label_styles:
             y1 += 0.34 * spacing
 
-        t0 = float(t_ds[0])
-        t1 = float(t_ds[-1])
-        xpad = 0.06 * max(1e-9, (t1 - t0))
-        self._sig_vb.setXRange(t0 - xpad, t1, padding=0)
+        self._visible_time_span = (float(t_ds[0]), float(t_ds[-1]))
+        self._fit_amplitude_margin()
         self._sig_vb.setYRange(y0, y1, padding=0)
 
         self._label_vb.setYRange(y0, y1, padding=0)
         self._label_vb.setXRange(0.0, LABEL_PANEL_X_MAX, padding=0)
+
+    def _amplitude_label_text(self) -> str:
+        return f"+/-{self._gain_uv:.0f} uV"
+
+    def _fit_amplitude_margin(self, *_args) -> None:
+        """
+        Keep the margin left of the traces at least as wide as the amplitude labels.
+
+        The margin is set in seconds but the text is a fixed number of pixels, so
+        it is recomputed whenever the time window, gain or plot width changes.
+        """
+        if self._visible_time_span is None:
+            return
+
+        t0, t1 = self._visible_time_span
+        duration = max(1e-9, t1 - t0)
+        margin = 0.06 * duration
+
+        plot_px = float(self._sig_vb.width())
+        if plot_px > 0.0:
+            label = pg.TextItem(self._amplitude_label_text())
+            label_px = label.textItem.boundingRect().width() + 8.0  # small gap to the traces
+            label_px = min(label_px, 0.5 * plot_px)
+            margin = max(margin, duration * label_px / (plot_px - label_px))
+
+        self._sig_vb.setXRange(t0 - margin, t1, padding=0)
+
+        self._amp_label_x = t0 - 0.5 * margin
+        for item in self._minmax_items:
+            item.setPos(self._amp_label_x, item.pos().y())
 
     def _draw_ei_label_header(self) -> None:
         if not self._ei_label_styles:
@@ -1460,21 +1499,15 @@ class MultiChannelViewer(pg.GraphicsLayoutWidget):
         self._cursor_line.sigPositionChanged.connect(self._on_cursor_moved)
 
     def _draw_minmax(self, seg_ds_uv: np.ndarray, t_ds: np.ndarray, n_vis: int):
-        t0 = float(t_ds[0])
-        t1 = float(t_ds[-1])
-        width = max(1e-9, (t1 - t0))
-        margin = getattr(self, "_amp_left_margin", 0.08 * width)
-        x_left = t0 - 0.5 * margin
-
         for i in range(n_vis):
             plot_row = (n_vis - 1 - i)
             y_center = plot_row * self._spacing
             txt = pg.TextItem(
-                text=f"+/-{self._gain_uv:.0f} uV",
+                text=self._amplitude_label_text(),
                 anchor=(0.5, 0.5),
                 color=self._theme.minmax_text_color,
             )
-            txt.setPos(x_left, y_center)
+            txt.setPos(self._amp_label_x, y_center)
             self.signal_plot.addItem(txt)
             self._minmax_items.append(txt)
 
